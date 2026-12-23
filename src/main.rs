@@ -47,6 +47,17 @@ async fn main() {
     let temp_root = std::env::temp_dir().join("anylink");
     let _ = tokio::fs::create_dir_all(&temp_root).await;
 
+    if let Ok(cookies_content) = std::env::var("YTDLP_COOKIES") {
+        if !cookies_content.trim().is_empty() {
+            let cookies_path = temp_root.join("cookies.txt");
+            if let Err(e) = tokio::fs::write(&cookies_path, cookies_content).await {
+                eprintln!("Warning: failed to write YTDLP_COOKIES: {e}");
+            } else {
+                println!("Loaded YTDLP_COOKIES into {}", cookies_path.display());
+            }
+        }
+    }
+
     let state = AppState {
         jobs: Arc::new(RwLock::new(HashMap::new())),
         temp_root,

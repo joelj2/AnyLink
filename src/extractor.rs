@@ -28,6 +28,20 @@ fn progress_regex() -> &'static Regex {
     })
 }
 
+fn resolve_cookies_path() -> Option<PathBuf> {
+    if let Ok(path) = std::env::var("YTDLP_COOKIES_FILE") {
+        let p = PathBuf::from(path);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    let default_path = std::env::temp_dir().join("anylink").join("cookies.txt");
+    if default_path.is_file() {
+        return Some(default_path);
+    }
+    None
+}
+
 pub fn validate_url(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
     if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
@@ -68,15 +82,23 @@ pub async fn fetch_info(url: &str) -> Result<MediaInfo, String> {
     let clean_url = validate_url(url)?;
     let platform = Platform::detect(&clean_url);
 
+    let cookies = resolve_cookies_path();
+
     // Try yt-dlp first (handles YouTube, IG Reels/Videos, FB, X, TikTok, Pinterest videos, etc.)
+    let mut yt_args: Vec<String> = vec![
+        "--dump-single-json".into(),
+        "--no-warnings".into(),
+        "--no-playlist".into(),
+        "--skip-download".into(),
+    ];
+    if let Some(ref c) = cookies {
+        yt_args.push("--cookies".into());
+        yt_args.push(c.to_string_lossy().to_string());
+    }
+    yt_args.push(clean_url.clone());
+
     let yt_output = Command::new("yt-dlp")
-        .args([
-            "--dump-single-json",
-            "--no-warnings",
-            "--no-playlist",
-            "--skip-download",
-            &clean_url,
-        ])
+        .args(&yt_args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()
@@ -91,8 +113,15 @@ pub async fn fetch_info(url: &str) -> Result<MediaInfo, String> {
     }
 
     // Fallback to gallery-dl for static images / carousels (Pinterest pins, IG photos, etc.)
+    let mut gdl_args: Vec<String> = vec!["--dump-json".into(), "--range".into(), "1".into()];
+    if let Some(ref c) = cookies {
+        gdl_args.push("--cookies".into());
+        gdl_args.push(c.to_string_lossy().to_string());
+    }
+    gdl_args.push(clean_url.clone());
+
     let gdl_output = Command::new("gallery-dl")
-        .args(["--dump-json", "--range", "1", &clean_url])
+        .args(&gdl_args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()
@@ -303,6 +332,11 @@ async fn run_yt_dlp(
         ]);
     }
 
+    if let Some(c) = resolve_cookies_path() {
+        args.push("--cookies".into());
+        args.push(c.to_string_lossy().to_string());
+    }
+
     args.push(req.url.clone());
 
     let mut child = Command::new("yt-dlp")
@@ -384,8 +418,15 @@ async fn run_gallery_dl(
     )
     .await;
 
+    let mut gdl_args: Vec<String> = vec!["-D".into(), job_dir.to_string_lossy().to_string()];
+    if let Some(c) = resolve_cookies_path() {
+        gdl_args.push("--cookies".into());
+        gdl_args.push(c.to_string_lossy().to_string());
+    }
+    gdl_args.push(url.to_string());
+
     let output = Command::new("gallery-dl")
-        .args(["-D", &job_dir.to_string_lossy(), url])
+        .args(&gdl_args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()

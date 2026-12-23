@@ -19,6 +19,7 @@ FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     ffmpeg \
+    nodejs \
     python3 \
     python3-pip \
     && pip3 install --no-cache-dir --break-system-packages yt-dlp gallery-dl \
