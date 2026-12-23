@@ -83,11 +83,13 @@ pub async fn check_health() -> HealthResponse {
         command_exists("ffmpeg"),
         command_exists("gallery-dl"),
     );
+    let cookies_loaded = resolve_cookies_path().is_some();
     HealthResponse {
         ok: yt_dlp && ffmpeg,
         yt_dlp,
         ffmpeg,
         gallery_dl,
+        cookies_loaded,
     }
 }
 
@@ -103,6 +105,8 @@ pub async fn fetch_info(url: &str) -> Result<MediaInfo, String> {
         "--no-warnings".into(),
         "--no-playlist".into(),
         "--skip-download".into(),
+        "--js-runtimes".into(),
+        "node".into(),
     ];
     if let Some(ref c) = cookies {
         yt_args.push("--cookies".into());
@@ -330,6 +334,8 @@ async fn run_yt_dlp(
         "--newline".into(),
         "--progress".into(),
         "--no-warnings".into(),
+        "--js-runtimes".into(),
+        "node".into(),
         "-o".into(),
         output_template_str,
     ];

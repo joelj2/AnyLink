@@ -137,4 +137,5 @@ pub struct HealthResponse {
     pub yt_dlp: bool,
     pub ffmpeg: bool,
     pub gallery_dl: bool,
+    pub cookies_loaded: bool,
 }
