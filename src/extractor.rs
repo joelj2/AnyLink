@@ -28,16 +28,29 @@ fn progress_regex() -> &'static Regex {
     })
 }
 
+fn has_cookie_entries(path: &Path) -> bool {
+    std::fs::read_to_string(path)
+        .map(|s| {
+            s.lines()
+                .any(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+        })
+        .unwrap_or(false)
+}
+
 fn resolve_cookies_path() -> Option<PathBuf> {
     if let Ok(path) = std::env::var("YTDLP_COOKIES_FILE") {
         let p = PathBuf::from(path);
-        if p.is_file() {
+        if p.is_file() && has_cookie_entries(&p) {
             return Some(p);
         }
     }
     let default_path = std::env::temp_dir().join("anylink").join("cookies.txt");
-    if default_path.is_file() {
+    if default_path.is_file() && has_cookie_entries(&default_path) {
         return Some(default_path);
+    }
+    let local_path = PathBuf::from("cookies.txt");
+    if local_path.is_file() && has_cookie_entries(&local_path) {
+        return Some(local_path);
     }
     None
 }
@@ -104,11 +117,21 @@ pub async fn fetch_info(url: &str) -> Result<MediaInfo, String> {
         .output()
         .await;
 
-    if let Ok(output) = yt_output {
-        if output.status.success() {
+    let mut yt_err = String::new();
+    match yt_output {
+        Ok(output) if output.status.success() => {
             if let Ok(json) = serde_json::from_slice::<Value>(&output.stdout) {
                 return Ok(parse_yt_dlp_info(&clean_url, platform, &json));
             }
+        }
+        Ok(output) => {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            if let Some(last) = stderr.lines().rfind(|l| !l.trim().is_empty()) {
+                yt_err = last.to_string();
+            }
+        }
+        Err(e) => {
+            yt_err = format!("Failed to run yt-dlp: {e}");
         }
     }
 
@@ -120,26 +143,30 @@ pub async fn fetch_info(url: &str) -> Result<MediaInfo, String> {
     }
     gdl_args.push(clean_url.clone());
 
-    let gdl_output = Command::new("gallery-dl")
+    if let Ok(gdl_output) = Command::new("gallery-dl")
         .args(&gdl_args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()
         .await
-        .map_err(|e| format!("Failed to run extractor: {e}"))?;
-
-    if gdl_output.status.success() {
-        let stdout_str = String::from_utf8_lossy(&gdl_output.stdout);
-        if let Some(info) = parse_gallery_dl_info(&clean_url, platform, &stdout_str) {
-            return Ok(info);
+    {
+        if gdl_output.status.success() {
+            let stdout_str = String::from_utf8_lossy(&gdl_output.stdout);
+            if let Some(info) = parse_gallery_dl_info(&clean_url, platform, &stdout_str) {
+                return Ok(info);
+            }
+        } else if yt_err.is_empty() {
+            let err_msg = String::from_utf8_lossy(&gdl_output.stderr);
+            if let Some(last) = err_msg.lines().rfind(|l| !l.trim().is_empty()) {
+                yt_err = last.to_string();
+            }
         }
     }
 
-    let err_msg = String::from_utf8_lossy(&gdl_output.stderr);
-    Err(if err_msg.trim().is_empty() {
+    Err(if yt_err.is_empty() {
         "Could not extract media from this link. It may be private or unsupported.".to_string()
     } else {
-        err_msg.lines().last().unwrap_or("Extraction failed").to_string()
+        yt_err
     })
 }
 

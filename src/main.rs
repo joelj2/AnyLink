@@ -47,10 +47,34 @@ async fn main() {
     let temp_root = std::env::temp_dir().join("anylink");
     let _ = tokio::fs::create_dir_all(&temp_root).await;
 
-    if let Ok(cookies_content) = std::env::var("YTDLP_COOKIES") {
+    let cookies_path = temp_root.join("cookies.txt");
+    if let Ok(b64) = std::env::var("YTDLP_COOKIES_B64") {
+        let cleaned: String = b64.chars().filter(|c| !c.is_whitespace()).collect();
+        if !cleaned.is_empty() {
+            use base64::Engine;
+            match base64::engine::general_purpose::STANDARD.decode(&cleaned) {
+                Ok(bytes) => {
+                    if let Err(e) = tokio::fs::write(&cookies_path, bytes).await {
+                        eprintln!("Warning: failed to write YTDLP_COOKIES_B64: {e}");
+                    } else {
+                        println!("Loaded YTDLP_COOKIES_B64 into {}", cookies_path.display());
+                    }
+                }
+                Err(e) => eprintln!("Warning: invalid base64 in YTDLP_COOKIES_B64: {e}"),
+            }
+        }
+    } else if let Ok(cookies_content) = std::env::var("YTDLP_COOKIES") {
         if !cookies_content.trim().is_empty() {
-            let cookies_path = temp_root.join("cookies.txt");
-            if let Err(e) = tokio::fs::write(&cookies_path, cookies_content).await {
+            let mut normalized = cookies_content.replace("\r\n", "\n");
+            if !normalized.contains('\n') && normalized.contains("\\n") {
+                normalized = normalized.replace("\\n", "\n");
+            }
+            if !normalized.starts_with("# Netscape HTTP Cookie File")
+                && !normalized.starts_with("# HTTP Cookie File")
+            {
+                normalized = format!("# Netscape HTTP Cookie File\n{normalized}");
+            }
+            if let Err(e) = tokio::fs::write(&cookies_path, normalized).await {
                 eprintln!("Warning: failed to write YTDLP_COOKIES: {e}");
             } else {
                 println!("Loaded YTDLP_COOKIES into {}", cookies_path.display());
